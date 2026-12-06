@@ -117,27 +117,6 @@ def huzinaga_projector(hamiltonian, overlap, densmat, n_spins=None):
                         (overlap @ densmat @ _dagger(hamiltonian)))
 
 
-def get_abs_trunc_indices(atomsembed):
-    active_atoms = np.array(atomsembed.basis_info.active_atoms_mask)
-
-    # First and last truncated atom
-    trunc_at_first = np.argmax(active_atoms == True)
-    trunc_at_last = len(active_atoms) - 1 - np.argmax((active_atoms == True)[::-1])
-    # Find first and last active atom
-    full_at_first = np.argmax(active_atoms == False)
-    full_at_last = len(active_atoms) - 1 - np.argmax((active_atoms == False)[::-1])
-
-    full_basis_min_idx = atomsembed.basis_info.full_basis_min_idx
-    full_basis_max_idx = atomsembed.basis_info.full_basis_max_idx
-    A_block_min = full_basis_min_idx[trunc_at_first]
-    A_block_max = full_basis_max_idx[trunc_at_last]
-
-    B_block_min = full_basis_min_idx[full_at_first]
-    B_block_max = full_basis_max_idx[full_at_last]
-
-    return A_block_min, A_block_max, B_block_min, B_block_max
-
-
 def huzinaga_projector_abs_trunc(atomsembed):
     """Calculates the Huzinaga projector for the absolute-truncation/
     freeze-and-thaw workflow
@@ -147,8 +126,7 @@ def huzinaga_projector_abs_trunc(atomsembed):
     atomsembed.embedding_ham_in (the supersystem overlap, environment
     density and embedding Hamiltonian set up by run_emb_scf/
     run_embasi_diag_emb_pot), and - when atomsembed.truncate is set -
-    first slices out the A-B coupling block via atomsembed.basis_info
-    before forming the projector.
+    restricts the full-basis projector to the layer's truncated basis.
 
     Parameters
     ----------
@@ -163,29 +141,17 @@ def huzinaga_projector_abs_trunc(atomsembed):
     """
 
     projector = {}
+    for PiS, PiK in atomsembed.embedding_ham_in.keys():
+        projector[(PiS,PiK)] = huzinaga_projector(atomsembed.embedding_ham_in[PiS, PiK],
+                                                  atomsembed.huzinaga_ovlp_in[PiS, PiK],
+                                                  atomsembed.huzinaga_dm_in[PiS, PiK],
+                                                  n_spins=atomsembed.embedding_ham_in.n_spins)
 
+    projector = SpinKpointArray(projector, atomsembed.n_spins, atomsembed.n_kpoints)
+
+    # The environment density is zero outside its own fragment, so the
+    # truncated full-basis projector equals F_AB D_BB S_BA + S_AB D_BB F_BA
     if atomsembed.truncate:
-        for PiS, PiK in atomsembed.huzinaga_ovlp_in.keys():
-            ovlp_supermol = atomsembed.huzinaga_ovlp_in[PiS, PiK]
-            dm_supermol = atomsembed.huzinaga_dm_in[PiS, PiK]
-            fock_supermol = atomsembed.embedding_ham_in[PiS, PiK]
+        return atomsembed.full_mat_to_truncated(projector)
 
-            A_block_min, A_block_max, B_block_min, B_block_max = get_abs_trunc_indices(atomsembed)
-
-            fmat_supermol = fock_supermol[A_block_min:A_block_max,B_block_min:B_block_max]
-            dm_supermol = dm_supermol[B_block_min:B_block_max,B_block_min:B_block_max]
-            ovlp_supermol = ovlp_supermol[A_block_min:A_block_max,B_block_min:B_block_max]
-
-            projector[(PiS,PiK)] = huzinaga_projector(fmat_supermol, ovlp_supermol, dm_supermol,
-                                                      n_spins=atomsembed.huzinaga_dm_in.n_spins)
-
-    else:
-        for PiS, PiK in atomsembed.embedding_ham_in.keys():
-            fock_supermol = atomsembed.embedding_ham_in[PiS, PiK]
-            ovlp = atomsembed.huzinaga_ovlp_in[PiS, PiK]
-            dm = atomsembed.huzinaga_dm_in[PiS, PiK]
-
-            projector[(PiS,PiK)] = huzinaga_projector(fock_supermol, ovlp, dm,
-                                                      n_spins=atomsembed.embedding_ham_in.n_spins)
-
-    return SpinKpointArray(projector, atomsembed.n_spins, atomsembed.n_kpoints)
+    return projector

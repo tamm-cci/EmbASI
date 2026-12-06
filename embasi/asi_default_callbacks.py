@@ -437,7 +437,7 @@ def ham_saving_and_huzinaga_callback(aux, iK, iS, descr, data, matrix_descr_ptr)
         Numerical value indexing matrix shape (See: ASI docs)
 
     """
-    from embasi.embedding_projectors import huzinaga_projector, get_abs_trunc_indices
+    from embasi.embedding_projectors import huzinaga_projector
 
     try:
         #asi, storage_dict, vemb, huz_dm, huz_ovlp, cnt_dict, ctxt_tag, descr_tag, label = cast(aux, py_object).value
@@ -494,27 +494,21 @@ def ham_saving_and_huzinaga_callback(aux, iK, iS, descr, data, matrix_descr_ptr)
                 storage_dict[2][(PiS, PiK)] = data
 
             if atomsembed.truncate:
-                vemb_supermol = atomsembed.fock_embedding_matrix[PiS, PiK]
                 ovlp_supermol = atomsembed.huzinaga_ovlp_in[PiS, PiK]
                 dm_supermol = atomsembed.huzinaga_dm_in[PiS, PiK]
 
                 if atomsembed.abs_truncate:
-                    fock_supermol = atomsembed.embedding_ham_in[PiS, PiK]
-
-                    A_block_min, A_block_max, B_block_min, B_block_max = get_abs_trunc_indices(atomsembed)
-
-                    fmat_supermol = fock_supermol[A_block_min:A_block_max,B_block_min:B_block_max]
-                    dm_supermol = dm_supermol[B_block_min:B_block_max,B_block_min:B_block_max]
-                    ovlp_supermol = ovlp_supermol[A_block_min:A_block_max,B_block_min:B_block_max]
+                    fmat_supermol = atomsembed.embedding_ham_in[PiS, PiK]
                 else:
-                    fock_supermol = atomsembed.truncated_mat_to_full(data)
-                    fmat_supermol = (fock_supermol + vemb_supermol)
+                    fmat_supermol = (atomsembed.truncated_mat_to_full(data)
+                                     + atomsembed.fock_embedding_matrix[PiS, PiK])
 
-                projector = huzinaga_projector(fmat_supermol, ovlp_supermol, dm_supermol,
-                                               n_spins=atomsembed.fock_embedding_matrix.n_spins)
-
-                if not(atomsembed.abs_truncate):
-                    projector = atomsembed.full_mat_to_truncated(projector)
+                # The environment density is zero outside its own fragment
+                # with absolute truncation, so truncating the full-basis
+                # projector gives F_AB D_BB S_BA + S_AB D_BB F_BA
+                projector = atomsembed.full_mat_to_truncated(
+                    huzinaga_projector(fmat_supermol, ovlp_supermol, dm_supermol,
+                                       n_spins=atomsembed.fock_embedding_matrix.n_spins))
 
                 # The projector (built from slices of supersystem matrices)
                 # and the truncated embedding matrix can be on different
